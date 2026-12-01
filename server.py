@@ -1,3 +1,4 @@
+
 import logging
 
 from mcp.server.fastmcp import FastMCP
@@ -8,105 +9,151 @@ from database import (
     list_tasks,
     complete_task,
     delete_task,
+    filter_tasks,
+    get_overdue_tasks,
+    get_task_summary,
 )
 
 logging.basicConfig(level=logging.ERROR)
+
 logger = logging.getLogger(__name__)
 
 mcp = FastMCP("Personal Task Manager")
 
+# Initialize database
 create_table()
 
+
+def format_tasks(tasks):
+
+    if not tasks:
+        return "No tasks found."
+
+    output = []
+
+    for task in tasks:
+
+        task_id, title, completed, priority, due_date = task
+
+        status = "Completed" if completed else "Pending"
+
+        due = due_date if due_date else "No deadline"
+
+        output.append(
+            f"ID: {task_id} | "
+            f"Title: {title} | "
+            f"Status: {status} | "
+            f"Priority: {priority} | "
+            f"Due: {due}"
+        )
+
+    return "\n".join(output)
+
+
+# TOOL 1: CREATE TASK
 
 @mcp.tool()
 def create_new_task(
     title: str,
     priority: str = "Medium",
-    due_date: str = None,
-) -> str:
-    """Create a task with title, priority (Low, Medium, High), and optional due date (YYYY-MM-DD)."""
+    due_date: str = None
+):
+    """Create a task with optional priority and due date."""
 
-    if not isinstance(title, str) or not title.strip():
-        return "Error: Task title cannot be empty."
+    result = add_task(title, priority, due_date)
 
-    if priority not in ("Low", "Medium", "High"):
-        return "Error: Priority must be Low, Medium, or High."
+    logger.info("Create task request")
 
-    try:
-        result = add_task(title, priority, due_date)
-        return result
+    return result
 
-    except Exception:
-        logger.exception("Failed to create task")
-        return "Error: Unable to create task."
 
+# TOOL 2: GET ALL TASKS
 
 @mcp.tool()
-def get_all_tasks() -> str:
-    """Retrieve all tasks including priority, due date, and completion status."""
+def get_all_tasks():
+    """Retrieve all tasks from the database."""
 
-    try:
-        tasks = list_tasks()
+    tasks = list_tasks()
 
-        if not tasks:
-            return "No tasks found."
+    return format_tasks(tasks)
 
-        result = []
 
-        for task in tasks:
-            task_id, title, completed, priority, due_date = task
-
-            status = "Completed" if completed else "Pending"
-            deadline = due_date if due_date else "No deadline"
-
-            result.append(
-                f"ID: {task_id} | Task: {title} | "
-                f"Status: {status} | Priority: {priority} | "
-                f"Due: {deadline}"
-            )
-
-        return "\n".join(result)
-
-    except Exception:
-        logger.exception("Failed to retrieve tasks")
-        return "Error: Unable to retrieve tasks."
-
+# TOOL 3: COMPLETE TASK
 
 @mcp.tool()
-def mark_task_completed(task_id: int) -> str:
-    """Mark a task as completed using its ID."""
+def mark_task_completed(task_id: int):
+    """Mark a task as completed using its task ID."""
 
-    if not isinstance(task_id, int) or isinstance(task_id, bool):
-        return "Error: Task ID must be an integer."
+    result = complete_task(task_id)
 
-    if task_id <= 0:
-        return "Error: Task ID must be a positive integer."
+    logger.info("Complete task request")
 
-    try:
-        return complete_task(task_id)
+    return result
 
-    except Exception:
-        logger.exception("Failed to complete task")
-        return "Error: Unable to complete task."
 
+# TOOL 4: DELETE TASK
 
 @mcp.tool()
-def remove_task(task_id: int) -> str:
-    """Delete a task using its ID."""
+def remove_task(task_id: int):
+    """Delete a task using its task ID."""
 
-    if not isinstance(task_id, int) or isinstance(task_id, bool):
-        return "Error: Task ID must be an integer."
+    result = delete_task(task_id)
 
-    if task_id <= 0:
-        return "Error: Task ID must be a positive integer."
+    logger.info("Delete task request")
 
-    try:
-        return delete_task(task_id)
+    return result
 
-    except Exception:
-        logger.exception("Failed to delete task")
-        return "Error: Unable to delete task."
+
+# TOOL 5: FILTER BY PRIORITY
+
+@mcp.tool()
+def get_tasks_by_priority(priority: str):
+    """Retrieve tasks filtered by Low, Medium or High priority."""
+
+    tasks = filter_tasks(priority=priority)
+
+    return format_tasks(tasks)
+
+
+# TOOL 6: FILTER BY STATUS
+
+@mcp.tool()
+def get_tasks_by_status(status: str):
+    """Retrieve tasks filtered by Pending or Completed status."""
+
+    tasks = filter_tasks(status=status)
+
+    return format_tasks(tasks)
+
+
+# TOOL 7: GET OVERDUE TASKS
+
+@mcp.tool()
+def get_overdue_task_list():
+    """Retrieve all pending tasks whose due dates have passed."""
+
+    tasks = get_overdue_tasks()
+
+    return format_tasks(tasks)
+
+
+# TOOL 8: TASK SUMMARY
+
+@mcp.tool()
+def get_task_summary_report():
+    """Get statistics about total, completed, pending, high priority and overdue tasks."""
+
+    summary = get_task_summary()
+
+    return (
+        "Task Summary:\n"
+        f"Total tasks: {summary['total']}\n"
+        f"Completed: {summary['completed']}\n"
+        f"Pending: {summary['pending']}\n"
+        f"High priority pending: {summary['high_priority']}\n"
+        f"Overdue: {summary['overdue']}"
+    )
 
 
 if __name__ == "__main__":
-    mcp.run(transport="stdio")
+    mcp.run()
