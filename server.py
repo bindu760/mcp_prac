@@ -15,7 +15,6 @@ from database import (
 )
 
 logging.basicConfig(level=logging.ERROR)
-
 logger = logging.getLogger(__name__)
 
 mcp = FastMCP("Personal Task Manager")
@@ -60,11 +59,7 @@ def create_new_task(
 ):
     """Create a task with optional priority and due date."""
 
-    result = add_task(title, priority, due_date)
-
-    logger.info("Create task request")
-
-    return result
+    return add_task(title, priority, due_date)
 
 
 # TOOL 2: GET ALL TASKS
@@ -73,9 +68,7 @@ def create_new_task(
 def get_all_tasks():
     """Retrieve all tasks from the database."""
 
-    tasks = list_tasks()
-
-    return format_tasks(tasks)
+    return format_tasks(list_tasks())
 
 
 # TOOL 3: COMPLETE TASK
@@ -84,11 +77,7 @@ def get_all_tasks():
 def mark_task_completed(task_id: int):
     """Mark a task as completed using its task ID."""
 
-    result = complete_task(task_id)
-
-    logger.info("Complete task request")
-
-    return result
+    return complete_task(task_id)
 
 
 # TOOL 4: DELETE TASK
@@ -97,11 +86,7 @@ def mark_task_completed(task_id: int):
 def remove_task(task_id: int):
     """Delete a task using its task ID."""
 
-    result = delete_task(task_id)
-
-    logger.info("Delete task request")
-
-    return result
+    return delete_task(task_id)
 
 
 # TOOL 5: FILTER BY PRIORITY
@@ -130,11 +115,9 @@ def get_tasks_by_status(status: str):
 
 @mcp.tool()
 def get_overdue_task_list():
-    """Retrieve all pending tasks whose due dates have passed."""
+    """Retrieve pending tasks whose due dates have passed."""
 
-    tasks = get_overdue_tasks()
-
-    return format_tasks(tasks)
+    return format_tasks(get_overdue_tasks())
 
 
 # TOOL 8: TASK SUMMARY
@@ -153,6 +136,17 @@ def get_task_summary_report():
         f"High priority pending: {summary['high_priority']}\n"
         f"Overdue: {summary['overdue']}"
     )
+
+
+# MCP RESOURCE: ALL TASKS
+
+@mcp.resource("tasks://all")
+def task_database_resource():
+    """Read all tasks from the task database."""
+
+    tasks = list_tasks()
+
+    return format_tasks(tasks)
 
 
 if __name__ == "__main__":
