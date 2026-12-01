@@ -10,25 +10,31 @@ from database import (
     delete_task,
 )
 
-# Logging errors to stderr
 logging.basicConfig(level=logging.ERROR)
 logger = logging.getLogger(__name__)
 
 mcp = FastMCP("Personal Task Manager")
 
-# Initialize database
 create_table()
 
 
 @mcp.tool()
-def create_new_task(title: str) -> str:
-    """Create a new task using its title."""
+def create_new_task(
+    title: str,
+    priority: str = "Medium",
+    due_date: str = None,
+) -> str:
+    """Create a task with title, priority (Low, Medium, High), and optional due date (YYYY-MM-DD)."""
 
     if not isinstance(title, str) or not title.strip():
         return "Error: Task title cannot be empty."
 
+    if priority not in ("Low", "Medium", "High"):
+        return "Error: Priority must be Low, Medium, or High."
+
     try:
-        return add_task(title)
+        result = add_task(title, priority, due_date)
+        return result
 
     except Exception:
         logger.exception("Failed to create task")
@@ -37,7 +43,7 @@ def create_new_task(title: str) -> str:
 
 @mcp.tool()
 def get_all_tasks() -> str:
-    """Retrieve all saved tasks with their status."""
+    """Retrieve all tasks including priority, due date, and completion status."""
 
     try:
         tasks = list_tasks()
@@ -48,12 +54,15 @@ def get_all_tasks() -> str:
         result = []
 
         for task in tasks:
-            task_id, title, completed = task
+            task_id, title, completed, priority, due_date = task
 
             status = "Completed" if completed else "Pending"
+            deadline = due_date if due_date else "No deadline"
 
             result.append(
-                f"ID: {task_id} | Task: {title} | Status: {status}"
+                f"ID: {task_id} | Task: {title} | "
+                f"Status: {status} | Priority: {priority} | "
+                f"Due: {deadline}"
             )
 
         return "\n".join(result)
