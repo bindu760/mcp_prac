@@ -1,3 +1,4 @@
+import logging
 
 from mcp.server.fastmcp import FastMCP
 
@@ -9,30 +10,40 @@ from database import (
     delete_task,
 )
 
+logging.basicConfig(level=logging.ERROR)
+logger = logging.getLogger(__name__)
+
 mcp = FastMCP("Personal Task Manager")
 
-# Initialize database
 create_table()
 
 
 @mcp.tool()
-def create_new_task(title: str) -> str:
-    """Create a new task using its title."""
+def create_new_task(
+    title: str,
+    priority: str = "Medium",
+    due_date: str = None,
+) -> str:
+    """Create a task with title, priority (Low, Medium, High), and optional due date (YYYY-MM-DD)."""
+
+    if not isinstance(title, str) or not title.strip():
+        return "Error: Task title cannot be empty."
+
+    if priority not in ("Low", "Medium", "High"):
+        return "Error: Priority must be Low, Medium, or High."
 
     try:
-        if not title or not title.strip():
-            return "Error: Task title cannot be empty."
-
-        result = add_task(title)
+        result = add_task(title, priority, due_date)
         return result
 
-    except Exception as e:
-        return f"Error creating task: {str(e)}"
+    except Exception:
+        logger.exception("Failed to create task")
+        return "Error: Unable to create task."
 
 
 @mcp.tool()
 def get_all_tasks() -> str:
-    """Retrieve all saved tasks."""
+    """Retrieve all tasks including priority, due date, and completion status."""
 
     try:
         tasks = list_tasks()
@@ -43,48 +54,58 @@ def get_all_tasks() -> str:
         result = []
 
         for task in tasks:
-            task_id, title, completed = task
+            task_id, title, completed, priority, due_date = task
 
             status = "Completed" if completed else "Pending"
+            deadline = due_date if due_date else "No deadline"
 
             result.append(
-                f"ID: {task_id} | Task: {title} | Status: {status}"
+                f"ID: {task_id} | Task: {title} | "
+                f"Status: {status} | Priority: {priority} | "
+                f"Due: {deadline}"
             )
 
         return "\n".join(result)
 
-    except Exception as e:
-        return f"Error retrieving tasks: {str(e)}"
+    except Exception:
+        logger.exception("Failed to retrieve tasks")
+        return "Error: Unable to retrieve tasks."
 
 
 @mcp.tool()
 def mark_task_completed(task_id: int) -> str:
     """Mark a task as completed using its ID."""
 
+    if not isinstance(task_id, int) or isinstance(task_id, bool):
+        return "Error: Task ID must be an integer."
+
+    if task_id <= 0:
+        return "Error: Task ID must be a positive integer."
+
     try:
-        if task_id <= 0:
-            return "Error: Task ID must be a positive integer."
+        return complete_task(task_id)
 
-        result = complete_task(task_id)
-        return result
-
-    except Exception as e:
-        return f"Error completing task: {str(e)}"
+    except Exception:
+        logger.exception("Failed to complete task")
+        return "Error: Unable to complete task."
 
 
 @mcp.tool()
 def remove_task(task_id: int) -> str:
     """Delete a task using its ID."""
 
+    if not isinstance(task_id, int) or isinstance(task_id, bool):
+        return "Error: Task ID must be an integer."
+
+    if task_id <= 0:
+        return "Error: Task ID must be a positive integer."
+
     try:
-        if task_id <= 0:
-            return "Error: Task ID must be a positive integer."
+        return delete_task(task_id)
 
-        result = delete_task(task_id)
-        return result
-
-    except Exception as e:
-        return f"Error deleting task: {str(e)}"
+    except Exception:
+        logger.exception("Failed to delete task")
+        return "Error: Unable to delete task."
 
 
 if __name__ == "__main__":
