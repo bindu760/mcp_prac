@@ -1,9 +1,14 @@
 
 import sqlite3
+import os
 from contextlib import contextmanager
 from datetime import date
+from pathlib import Path
 
-DB_NAME = "tasks.db"
+DB_NAME = os.environ.get(
+    "TASKS_DB_PATH",
+    str(Path(__file__).with_name("tasks.db")),
+)
 
 VALID_PRIORITIES = {"Low", "Medium", "High"}
 

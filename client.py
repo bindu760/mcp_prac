@@ -1,187 +1,185 @@
+"""Interactive Groq client for the MCP personal task assistant."""
 
 import asyncio
 import json
+import os
 import sys
+from pathlib import Path
 
 from dotenv import load_dotenv
 from groq import Groq
-
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-
-load_dotenv()
-
-groq_client = Groq()
-
 MODEL = "openai/gpt-oss-20b"
+SERVER_PATH = Path(__file__).with_name("server.py")
+RESOURCE_URI = "tasks://all"
+
+
+def _tool_schemas(mcp_tools):
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": tool.name,
+                "description": tool.description or "",
+                "parameters": tool.inputSchema,
+            },
+        }
+        for tool in mcp_tools
+    ]
+
+
+def _text_from_result(result):
+    return "\n".join(
+        item.text for item in result.content if hasattr(item, "text")
+    ) or "The MCP server returned no text."
+
+
+async def _groq_completion(client, **kwargs):
+    return await asyncio.to_thread(client.chat.completions.create, **kwargs)
+
+
+async def _run_assistant(session, client, schemas, history, user_text):
+    history.append({"role": "user", "content": user_text})
+
+    while True:
+        try:
+            response = await _groq_completion(
+                client,
+                model=MODEL,
+                messages=history,
+                tools=schemas,
+                tool_choice="auto",
+            )
+        except Exception as exc:
+            print(f"Groq request failed: {exc}\n")
+            return
+
+        message = response.choices[0].message
+        history.append(message.model_dump(exclude_none=True))
+        if not message.tool_calls:
+            print(f"\nAssistant: {message.content or ''}\n")
+            return
+
+        for call in message.tool_calls:
+            name = call.function.name
+            try:
+                arguments = json.loads(call.function.arguments or "{}")
+                if not isinstance(arguments, dict):
+                    raise ValueError("Tool arguments must be a JSON object.")
+            except (json.JSONDecodeError, ValueError) as exc:
+                result_text = f"Invalid arguments for {name}: {exc}"
+            else:
+                if name == "remove_task":
+                    task_id = arguments.get("task_id")
+                    answer = input(
+                        f"Delete task ID {task_id}? Type 'yes' to confirm: "
+                    ).strip().lower()
+                    if answer != "yes":
+                        result_text = "Deletion cancelled by user; task was not deleted."
+                        history.append({
+                            "role": "tool",
+                            "tool_call_id": call.id,
+                            "content": result_text,
+                        })
+                        print("Deletion cancelled.\n")
+                        continue
+
+                try:
+                    result = await session.call_tool(name, arguments=arguments)
+                    result_text = _text_from_result(result)
+                    if result.isError:
+                        result_text = f"Tool error: {result_text}"
+                except Exception as exc:
+                    result_text = f"MCP tool call failed: {exc}"
+
+            history.append({
+                "role": "tool",
+                "tool_call_id": call.id,
+                "content": result_text,
+            })
+
+
+async def _show_daily_plan(session, client):
+    try:
+        result = await session.get_prompt("plan_my_day", arguments={})
+        messages = []
+        for message in result.messages:
+            content = message.content
+            text = content.text if hasattr(content, "text") else str(content)
+            role = getattr(message.role, "value", message.role)
+            messages.append({"role": str(role), "content": text})
+        if not messages:
+            print("The plan_my_day prompt returned no messages.\n")
+            return
+        response = await _groq_completion(client, model=MODEL, messages=messages)
+        print(f"\n{response.choices[0].message.content or ''}\n")
+    except Exception as exc:
+        print(f"Daily plan request failed: {exc}\n")
 
 
 async def main():
+    load_dotenv()
+    if not os.getenv("GROQ_API_KEY"):
+        print("GROQ_API_KEY is not set. Add it to .env or your environment.")
+        return
 
-    server_params = StdioServerParameters(
-        command=sys.executable,
-        args=["server.py"],
-    )
-
-    async with stdio_client(server_params) as (read, write):
-
-        async with ClientSession(read, write) as session:
-
-            # Initialize MCP session
-            await session.initialize()
-
-            # Discover MCP tools
-            mcp_tools = await session.list_tools()
-
-            print("\nAvailable MCP Tools:")
-
-            for tool in mcp_tools.tools:
-                print(f"- {tool.name}")
-
-            # Convert MCP tools into Groq function schemas
-            tools = []
-
-            for tool in mcp_tools.tools:
-
-                tools.append({
-                    "type": "function",
-                    "function": {
-                        "name": tool.name,
-                        "description": tool.description or "",
-                        "parameters": tool.inputSchema,
-                    }
-                })
-
-            messages = [
-                {
+    try:
+        groq_client = Groq()
+        server_params = StdioServerParameters(
+            command=sys.executable,
+            args=[str(SERVER_PATH)],
+            cwd=str(SERVER_PATH.parent),
+            env=os.environ.copy(),
+        )
+        async with stdio_client(server_params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                discovered = await session.list_tools()
+                schemas = _tool_schemas(discovered.tools)
+                names = [tool.name for tool in discovered.tools]
+                print("MCP tools: " + (", ".join(names) or "none"))
+                history = [{
                     "role": "system",
                     "content": (
-                        "You are a Personal Task Assistant connected to an MCP server. "
-                        "Use the available tools to manage tasks. "
-                        "Do not claim a task was created, completed, or deleted "
-                        "unless the tool confirms it. "
-                        "For task dates, use YYYY-MM-DD. "
-                        "Use tools whenever appropriate."
-                    )
-                }
-            ]
+                        "You are a personal task assistant. Use discovered MCP tools "
+                        "for task operations. Never claim an operation succeeded unless "
+                        "the tool confirms it. Ask for missing or ambiguous details. "
+                        "Use ISO dates (YYYY-MM-DD)."
+                    ),
+                }]
+                print("Commands: /plan for a daily plan, /tasks to read tasks://all, "
+                      "exit to quit.\n")
 
-            print("\nMCP Personal Task Assistant is ready!")
-            print("Type 'exit' or 'quit' to stop.\n")
-
-            # User conversation loop
-            while True:
-
-                user_input = input("You: ").strip()
-
-                if user_input.lower() in ("exit", "quit"):
-                    print("Goodbye!")
-                    break
-
-                if not user_input:
-                    continue
-
-                messages.append({
-                    "role": "user",
-                    "content": user_input,
-                })
-
-                # LLM loop
                 while True:
-
-                    response = groq_client.chat.completions.create(
-                        model=MODEL,
-                        messages=messages,
-                        tools=tools,
-                        tool_choice="auto",
-                    )
-
-                    response_message = response.choices[0].message
-
-                    messages.append(
-                        response_message.model_dump(exclude_none=True)
-                    )
-
-                    # No tool calls -> display normal response
-                    if not response_message.tool_calls:
-
-                        print(
-                            "\nAssistant:",
-                            response_message.content or "",
-                            "\n"
-                        )
-
+                    try:
+                        user_text = input("You: ").strip()
+                    except (EOFError, KeyboardInterrupt):
+                        print("\nGoodbye!")
                         break
-
-                    # Process tool calls
-                    for tool_call in response_message.tool_calls:
-
-                        tool_name = tool_call.function.name
-
-                        tool_args = json.loads(
-                            tool_call.function.arguments
+                    if user_text.lower() in {"exit", "quit"}:
+                        print("Goodbye!")
+                        break
+                    if not user_text:
+                        continue
+                    if user_text.lower() == "/plan":
+                        await _show_daily_plan(session, groq_client)
+                    elif user_text.lower() == "/tasks":
+                        try:
+                            resource = await session.read_resource(RESOURCE_URI)
+                            print("\n" + "\n".join(
+                                item.text for item in resource.contents
+                                if hasattr(item, "text")
+                            ) + "\n")
+                        except Exception as exc:
+                            print(f"Could not read {RESOURCE_URI}: {exc}\n")
+                    else:
+                        await _run_assistant(
+                            session, groq_client, schemas, history, user_text
                         )
-
-                        # Confirmation before deleting
-                        if tool_name == "remove_task":
-
-                            task_id = tool_args.get("task_id")
-
-                            print("\n[Confirmation Required]")
-                            print(
-                                f"AI wants to delete task ID: {task_id}"
-                            )
-
-                            confirmation = input(
-                                "Confirm deletion? (yes/no): "
-                            ).strip().lower()
-
-                            if confirmation != "yes":
-
-                                tool_result = (
-                                    "Deletion cancelled by user. "
-                                    "The task was not deleted."
-                                )
-
-                                print("Deletion cancelled.\n")
-
-                                messages.append({
-                                    "role": "tool",
-                                    "tool_call_id": tool_call.id,
-                                    "content": tool_result,
-                                })
-
-                                continue
-
-                        print(
-                            f"\n[Calling MCP Tool: {tool_name}]"
-                        )
-
-                        # Execute MCP tool
-                        result = await session.call_tool(
-                            tool_name,
-                            arguments=tool_args,
-                        )
-
-                        # Extract result text
-                        tool_result = "\n".join(
-                            content.text
-                            for content in result.content
-                            if hasattr(content, "text")
-                        )
-
-                        if result.isError:
-                            tool_result = (
-                                "Tool returned an error: "
-                                + tool_result
-                            )
-
-                        messages.append({
-                            "role": "tool",
-                            "tool_call_id": tool_call.id,
-                            "content": tool_result,
-                        })
+    except Exception as exc:
+        print(f"Could not start the task assistant: {exc}")
 
 
 if __name__ == "__main__":
